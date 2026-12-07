@@ -16,6 +16,10 @@ import unittest
 import numpy as np
 
 from configs.training_config import config
+from src.evaluation.compare_models import (
+    collect_model_benchmarks,
+    generate_comparison_report,
+)
 from src.evaluation.metrics import compute_comprehensive_metrics
 from src.evaluation.visualizer import (
     plot_confusion_matrix,
@@ -76,6 +80,52 @@ class EvaluationMetricsTests(unittest.TestCase):
             plot_model_comparison(records, cmp_file)
             self.assertTrue(cmp_file.is_file())
             self.assertGreater(cmp_file.stat().st_size, 1000)
+
+    def test_collect_benchmarks_and_report_generation(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            sample_metrics = {
+                "architecture": "mobilenetv2",
+                "split": "validation",
+                "num_samples": 540,
+                "accuracy": 0.8019,
+                "quadratic_weighted_kappa": 0.8557,
+                "macro_f1": 0.6319,
+                "weighted_f1": 0.8022,
+                "macro_precision": 0.6342,
+                "macro_recall": 0.6345,
+                "roc_auc_macro": 0.9314,
+                "inference_latency_ms_per_sample": 17.18,
+            }
+            (tmp_path / "mobilenetv2_validation_metrics.json").write_text(
+                json.dumps(sample_metrics), encoding="utf-8"
+            )
+            (tmp_path / "mobilenetv2_history.json").write_text(
+                json.dumps({
+                    "epochs_stage1_completed": 5,
+                    "epochs_stage2_completed": 10,
+                    "total_training_time_seconds": 598.86,
+                }),
+                encoding="utf-8",
+            )
+
+            df = collect_model_benchmarks(reports_dir=tmp_path, split="validation")
+            self.assertEqual(len(df), 1)
+            self.assertEqual(df.iloc[0]["architecture"], "mobilenetv2")
+            self.assertEqual(df.iloc[0]["epochs_completed"], 15)
+
+            report_file = tmp_path / "model_comparison_report.md"
+            generate_comparison_report(
+                comparison_df=df,
+                missing_architectures=["efficientnetb0", "resnet50"],
+                output_md_path=report_file,
+            )
+            report_text = report_file.read_text(encoding="utf-8")
+            self.assertIn("mobilenetv2", report_text)
+            self.assertIn("efficientnetb0", report_text)
+            self.assertIn("resnet50", report_text)
 
 
 if __name__ == "__main__":

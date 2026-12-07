@@ -113,7 +113,7 @@ def plot_model_comparison(
     titles = ["Quadratic Weighted Kappa", "Macro F1-Score", "Overall Accuracy"]
 
     fig, axes = plt.subplots(1, 3, figsize=(16, 5))
-    palette = sns.color_palette("muted")
+    palette = sns.color_palette("muted", n_colors=max(len(df), 1))
 
     for ax, metric, title in zip(axes, metrics, titles):
         if metric in df.columns:
