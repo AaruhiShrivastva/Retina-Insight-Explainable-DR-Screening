@@ -1,198 +1,266 @@
-# RetinaInsight: Transfer Learning for Explainable Diabetic Retinopathy Screening
+# RetinaInsight — Transfer Learning for Explainable Diabetic Retinopathy Screening
 
 **Project ID:** SIH26038  
 **Domain:** Deep Learning, Medical Computer Vision, Explainable AI (XAI), Healthcare Data Engineering  
 **Dataset:** APTOS 2019 Blindness Detection  
+**Framework:** TensorFlow 2.21 / Keras 3.15, Streamlit, SQLite  
 
 ---
 
-## Executive Summary
+## 1. Project Overview & Problem Statement
 
-**RetinaInsight** is an end-to-end, reproducible deep learning system engineered to support clinical screening for Diabetic Retinopathy (DR) from color fundus photographs. The application classifies retinal imagery into five internationally recognized severity grades:
+Diabetic Retinopathy (DR) is a leading cause of preventable blindness worldwide. Early detection via color fundus photography enables timely clinical intervention, yet manual grading across large screening programs is resource-intensive and requires specialized ophthalmologists.
 
-- **Grade 0:** No DR
-- **Grade 1:** Mild Diabetic Retinopathy
-- **Grade 2:** Moderate Diabetic Retinopathy
-- **Grade 3:** Severe Diabetic Retinopathy
-- **Grade 4:** Proliferative Diabetic Retinopathy (PDR)
+**RetinaInsight** is an end-to-end, reproducible deep learning screening-support application that classifies retinal fundus images into five clinical severity categories:
 
-The platform compares three convolutional neural network architectures (**EfficientNetB0**, **ResNet50**, and **MobileNetV2**) using ImageNet transfer learning. It incorporates **Gradient-weighted Class Activation Mapping (Grad-CAM)** to generate visual saliency heatmaps highlighting retinal lesions (such as microaneurysms, hemorrhages, and exudates) that drive model predictions. The system is backed by an automated SQLite database for audit trails and analytics, and an interactive **Streamlit** user interface.
+| Grade | Clinical Severity | Description |
+|:---:|:---|:---|
+| **0** | **No DR** | No visible diabetic retinal lesions |
+| **1** | **Mild** | Microaneurysms only |
+| **2** | **Moderate** | More than microaneurysms, less than severe NPDR |
+| **3** | **Severe** | Extensive intraretinal hemorrhages, venous beading, or IRMA |
+| **4** | **Proliferative DR** | Neovascularization or vitreous/preretinal hemorrhage |
+
+To combine predictive modeling with interpretability and data engineering, RetinaInsight integrates:
+- A verified, duplicate-aware image audit and `tf.data` preprocessing pipeline.
+- Controlled two-stage transfer learning across **EfficientNetB0**, **ResNet50**, and **MobileNetV2**.
+- Multi-metric clinical validation including **Quadratic Weighted Kappa (QWK)**, Macro/Weighted F1, and One-vs-Rest ROC-AUC.
+- **Grad-CAM** visual saliency overlays highlighting influential retinal regions.
+- A relational **SQLite** database (`retinainsight.db`) for prediction audit logging and model benchmark persistence.
+- A multi-tab **Streamlit** interface for interactive screening, history inspection, analytics, and model comparison.
 
 ---
 
-## System Architecture
+## 2. Repository Structure
 
 ```text
-RetinaInsight/
+Diabetic Retinol Screening/
+├── app/
+│   └── app.py                          # Multi-tab Streamlit screening & analytics application
 ├── configs/
-│   └── training_config.py      # Centralized hyperparameter and filesystem configuration
+│   ├── __init__.py
+│   └── training_config.py              # Centralized paths, hyperparameters, seeds, and constants
 ├── data/
-│   ├── raw/                    # Raw fundus photographs and CSV manifests (git-ignored)
-│   ├── processed/              # Processed / cached dataset artifacts
-│   ├── metadata/               # Stratified manifests and audit reports
-│   └── database/               # Local SQLite database (retinainsight.db)
+│   ├── raw/                            # APTOS 2019 CSVs and PNG images (git-ignored)
+│   ├── processed/                      # Processed artifacts directory
+│   ├── metadata/                       # Audit CSVs and train/validation/test manifests (git-ignored)
+│   └── database/                       # Local SQLite database (retinainsight.db, git-ignored)
 ├── models/
-│   ├── checkpoints/            # Intermediate epoch checkpoints (.keras)
-│   └── saved/                  # Trained model weights (.keras)
+│   ├── checkpoints/                    # Best stage-1 and stage-2 .keras checkpoints (git-ignored)
+│   └── saved/                          # Final trained .keras models (git-ignored)
+├── outputs/
+│   ├── figures/                        # Training curves, confusion matrices, comparison plots
+│   ├── predictions/                    # Saved Grad-CAM overlay images and uploads (git-ignored)
+│   └── reports/                        # Evaluation JSONs, training histories, comparison CSV/JSON
+├── reports/
+│   ├── dataset_analysis_report.md      # Factual dataset validation and duplicate audit report
+│   ├── model_comparison_report.md      # Objective benchmark report across evaluated models
+│   └── *.png                           # Exploratory dataset visualizations
 ├── src/
 │   ├── data/
-│   │   ├── dataset_analysis.py # Dataset integrity checks and duplicate hashing audit
-│   │   └── dataset_loader.py   # tf.data pipeline with architecture-specific normalization
+│   │   ├── dataset_analysis.py         # Image validation, SHA-256 deduplication, stratified split
+│   │   └── dataset_loader.py           # tf.data input pipeline, augmentation, class weighting
 │   ├── models/
-│   │   └── transfer_models.py  # Model factory for EfficientNetB0, ResNet50, MobileNetV2
+│   │   └── transfer_models.py          # EfficientNetB0, ResNet50, MobileNetV2 model factory
 │   ├── training/
-│   │   └── train.py            # 2-stage transfer learning training orchestrator
+│   │   └── train.py                    # Two-stage training loop, callbacks, and artifact export
 │   ├── evaluation/
-│   │   ├── metrics.py          # Clinical metrics (QWK, Macro/Weighted F1, ROC-AUC)
-│   │   ├── visualizer.py       # Loss/accuracy curves and confusion matrix plots
-│   │   └── evaluate.py         # Multi-model evaluation runner
+│   │   ├── metrics.py                  # Accuracy, QWK, Precision, Recall, F1, ROC-AUC, latency
+│   │   ├── visualizer.py               # Learning curves, confusion matrix, comparison bar charts
+│   │   ├── evaluate.py                 # Standalone validation/test split evaluator CLI
+│   │   └── compare_models.py           # Multi-model aggregator, SQLite sync, and test evaluator
 │   ├── explainability/
-│   │   └── gradcam.py          # Target-layer Grad-CAM heatmaps & visual overlays
+│   │   └── gradcam.py                  # Target-layer Grad-CAM heatmap and overlay generator
 │   └── database/
-│       ├── schema.py           # Relational schema for predictions and evaluations
-│       └── db_manager.py       # Thread-safe SQLite manager with analytics queries
-├── app/
-│   └── app.py                  # Multi-tab Streamlit screening & analytics dashboard
-├── outputs/
-│   ├── figures/                # Exported training curves and confusion matrices
-│   └── reports/                # Evaluation metrics JSON and analytical summaries
-├── tests/                      # Automated unit test suite
-├── requirements.txt            # Environment dependencies
+│       ├── schema.py                   # SQLite DDL for predictions and model_evaluations tables
+│       └── db_manager.py               # Context-managed SQLite CRUD and analytics queries
+├── tests/                              # Automated unit test suite (unittest)
+├── run_analysis.py                     # Dataset validation and manifest generation entry point
+├── requirements.txt                    # Python package dependencies
 └── README.md
 ```
 
 ---
 
-## Dataset & Quality Assurance Audit
+## 3. Dataset Audit & Preprocessing Pipeline
 
-The project uses the **APTOS 2019 Blindness Detection** dataset (3,662 labeled images). A comprehensive cryptographic and metadata audit established data integrity:
+### 3.1 APTOS 2019 Validation & Duplicate Segregation
+The source dataset in `data/raw/` contains **3,662 labeled records** across three partitions (`train_1.csv`, `valid.csv`, `test.csv`) and **3,662 PNG RGB images**. Running `run_analysis.py` performs full verification:
 
-- **100% Readability:** All 3,662 image files were verified for decodability, dimensions, and channels.
-- **Label Conflict Segregation:** Cryptographic SHA-256 fingerprinting detected 30 duplicate image groups (62 records) containing identical image bytes assigned contradictory severity grades. These 62 records are held out in `data/metadata/conflicting_duplicate_review.csv` to prevent label noise during model optimization.
-- **Stratified Partitioning:** The remaining 3,600 clean images were split into stratified partitions with exact duplicate group isolation to prevent cross-partition leakage:
-  - **Train:** 2,521 records (70.0%)
-  - **Validation:** 540 records (15.0%)
-  - **Test:** 539 records (15.0%)
+- **Image Integrity:** All 3,662 files matched their IDs, passed `PIL.Image.verify()`, and decoded cleanly as RGB PNGs (widths 474–4,288 px; heights 358–2,848 px; aspect ratios 1.000–1.506).
+- **Cryptographic Deduplication (SHA-256):** Hashing detected **123 exact-duplicate groups**. Of those, **30 groups (62 records)** shared identical image bytes but carried contradictory diagnosis labels (with 11 groups crossing source partitions).
+- **Leakage Prevention:** Those 62 conflicting records are quarantined in `data/metadata/conflicting_duplicate_review.csv` and excluded from `clean_metadata.csv` and all modeling splits. The remaining 93 consistent duplicate groups are assigned atomically so identical bytes never cross train/validation/test boundaries.
 
-### Class Distribution and Imbalance Strategy
+### 3.2 Stratified Split Manifests (3,600 Clean Records)
+Generated with `random_state=42` in `data/metadata/`:
 
-| Grade | Diagnosis | Train Count | Train Share | Balanced Class Weight |
-|:---:|:---|:---:|:---:|:---:|
-| 0 | No DR | 1,260 | 50.0% | **0.400** |
-| 1 | Mild | 250 | 9.9% | **2.017** |
-| 2 | Moderate | 687 | 27.2% | **0.734** |
-| 3 | Severe | 126 | 5.0% | **4.002** |
-| 4 | Proliferative DR | 198 | 7.9% | **2.546** |
+| Manifest | Records | Share | Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `train_metadata.csv` | 2,521 | 70.03% | 1,260 | 250 | 687 | 126 | 198 |
+| `validation_metadata.csv` | 540 | 15.00% | 271 | 56 | 144 | 28 | 41 |
+| `test_metadata.csv` | 539 | 14.97% | 270 | 54 | 145 | 26 | 44 |
+| **Total** | **3,600** | **100.0%** | **1,801** | **360** | **976** | **180** | **283** |
 
-To resolve the 10:1 class imbalance between Grade 0 and Grade 3 without synthesizing artificial pixels, balanced class weights are computed strictly from the training partition:
+All three manifests share 19 verified audit columns (`image_id`, `source_partition`, `image_path`, `diagnosis`, `diagnosis_name`, `diagnosis_valid`, `image_id_duplicate`, `file_exists`, `readable`, `image_width`, `image_height`, `image_format`, `color_mode`, `file_size_bytes`, `aspect_ratio`, `sha256`, `validation_error`, `duplicate_group_size`, `duplicate_label_conflict`).
+
+### 3.3 Class Imbalance Strategy
+Grade 0 represents **50.0%** of training images while Grade 3 represents only **5.0%** (a 10:1 ratio). Rather than oversampling or generating synthetic retinal images, balanced class weights are computed strictly from `train_metadata.csv`:
+
 $$w_j = \frac{N_{\text{total}}}{K \cdot N_j}$$
 
----
+Resulting training weights: Grade 0 (`0.400`), Grade 1 (`2.017`), Grade 2 (`0.734`), Grade 3 (`4.002`), Grade 4 (`2.546`). Validation and test labels are never used to compute weights.
 
-## Transfer Learning & Methodology
-
-### Architecture-Specific Preprocessing
-- **EfficientNetB0:** Retains $[0, 255]$ scale (internally rescaled within Keras architecture).
-- **ResNet50:** Zero-centered RGB-to-BGR channel normalization using ImageNet statistics.
-- **MobileNetV2:** Normalized to range $[-1.0, +1.0]$.
-
-### Medically Safe Augmentation (Training Only)
-Fundus imagery possesses radial symmetry; horizontal and vertical flips are applied alongside conservative brightness variations ($\pm 6\%$) to preserve diagnostic microaneurysms and hard exudates.
-
-### Standardized Screening Head
-To maintain an unbiased comparison, all three architectures utilize an identical classification head:
-$$\text{Input (224, 224, 3)} \longrightarrow \text{Backbone} \longrightarrow \text{GlobalAvgPool2D} \longrightarrow \text{BatchNorm} \longrightarrow \text{Dense(256, ReLU)} \longrightarrow \text{Dropout(0.3)} \longrightarrow \text{Dense(5, Softmax)}$$
-
-### Two-Stage Optimization
-1. **Stage 1 (Feature Extraction):** Backbone weights frozen; the top dense head is trained with $\text{Adam}(\text{lr}=10^{-3})$.
-2. **Stage 2 (Fine-Tuning):** Top 20 backbone layers unfrozen; trained with $\text{Adam}(\text{lr}=10^{-4})$ and `ReduceLROnPlateau`. Batch normalization layers remain frozen to preserve running statistics.
+### 3.4 Input Pipeline & Architecture-Specific Normalization
+Implemented in `src/data/dataset_loader.py` using `tf.data.Dataset` with parallel mapping (`tf.data.AUTOTUNE`), batching (`BATCH_SIZE = 32`), and prefetching:
+- Images are decoded to 3-channel RGB, resized to `224 × 224`, and cast to `float32`.
+- **Training-only augmentation:** Random horizontal flip, random vertical flip, subtle brightness adjustment (`max_delta=0.06`), and contrast variation (`[0.95, 1.05]`), clipped to `[0, 255]`. Validation and test datasets are never augmented.
+- **Model-specific preprocessing:**
+  - `efficientnetb0`: `tf.keras.applications.efficientnet.preprocess_input` (preserves `[0, 255]` input scale expected by EfficientNet's built-in rescaling layer, avoiding double scaling).
+  - `resnet50`: `tf.keras.applications.resnet50.preprocess_input` (RGB-to-BGR conversion and ImageNet channel zero-centering).
+  - `mobilenetv2`: `tf.keras.applications.mobilenet_v2.preprocess_input` (scales pixel values to `[-1, 1]`).
 
 ---
 
-## Explainable AI (Grad-CAM)
+## 4. Model Architectures & Training Methodology
 
-To provide interpretable predictions, the platform implements Gradient-weighted Class Activation Mapping:
+### 4.1 Standardized Classifier Head
+All three ImageNet-pretrained convolutional backbones (`include_top=False`) in `src/models/transfer_models.py` share an identical classification head for unbiased architectural comparison:
 
-$$\alpha_k^c = \frac{1}{Z} \sum_{i} \sum_{j} \frac{\partial y^c}{\partial A_{i, j}^k}$$
-$$L_{\text{Grad-CAM}}^c = \text{ReLU}\left( \sum_k \alpha_k^c A^k \right)$$
+```text
+Input (224, 224, 3)
+  └── Pretrained Backbone (EfficientNetB0 / ResNet50 / MobileNetV2)
+        └── GlobalAveragePooling2D (head_gap)
+              └── BatchNormalization (head_bn)
+                    └── Dense(256, activation="relu", name="head_dense")
+                          └── Dropout(0.3, name="head_dropout")
+                                └── Dense(5, activation="softmax", name="predictions")
+```
 
-- **EfficientNetB0 Target:** `top_activation`
-- **ResNet50 Target:** `conv5_block3_out`
-- **MobileNetV2 Target:** `out_relu`
+### 4.2 Two-Stage Transfer Learning Schedule
+Configured in `configs/training_config.py` and executed by `src/training/train.py` with fixed random seed (`42`):
 
-The resulting 2D activation map is normalized, converted to a colormap, and blended over the fundus image at adjustable transparency.
+1. **Feature Extraction Stage (5 epochs):** Backbone frozen (`training=False` to preserve ImageNet BatchNormalization statistics); classifier head trained using `Adam(lr=1e-3)` and categorical cross-entropy with class weights.
+2. **Controlled Fine-Tuning Stage (10 epochs):** Top 20 backbone layers unfrozen while keeping all backbone `BatchNormalization` layers frozen; recompiled with `Adam(lr=1e-4)` to adapt high-level features without destabilizing pretrained statistics.
+3. **Callbacks & Checkpointing:** `ModelCheckpoint` (monitoring minimum `val_loss`), `EarlyStopping(patience=4, restore_best_weights=True)`, and `ReduceLROnPlateau(factor=0.2, patience=2)`.
 
 ---
 
-## Quick Start & Execution
+## 5. Evaluation & Current Experimental Results
 
-### 1. Environment Setup
+All models are selected exclusively on the validation split ($N = 540$); the test split ($N = 539$) remains held out for final evaluation of the selected model.
+
+Measured validation results stored in `outputs/reports/`:
+
+| Architecture | Validation Status | Epochs | Accuracy | QWK | Macro F1 | Weighted F1 | Macro ROC-AUC | Train Time (s) | Latency (ms/img) |
+|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `mobilenetv2` | Evaluated | 15 | 0.8019 | 0.8557 | 0.6319 | 0.8022 | 0.9314 | 598.86 | 17.18 |
+| `efficientnetb0` | Pending training | — | — | — | — | — | — | — | — |
+| `resnet50` | Pending training | — | — | — | — | — | — | — | — |
+
+Run `python -m src.training.train --architecture <arch>` for `efficientnetb0` and `resnet50`, followed by `python -m src.evaluation.compare_models`, to populate all three rows and update `outputs/reports/model_comparison.csv`, `outputs/figures/model_comparison.png`, and `reports/model_comparison_report.md`.
+
+---
+
+## 6. Explainable AI (Grad-CAM)
+
+Implemented in `src/explainability/gradcam.py` using `tf.GradientTape` on the target convolutional feature maps of each backbone:
+
+| Architecture | Target Convolutional Layer |
+|:---|:---|
+| `efficientnetb0` | `top_activation` |
+| `resnet50` | `conv5_block3_out` |
+| `mobilenetv2` | `out_relu` |
+
+1. Gradients of the target class score with respect to the target layer's activations are globally averaged across spatial dimensions to compute channel importance weights ($\alpha_k^c$).
+2. A weighted linear combination is passed through ReLU and normalized to $[0, 1]$.
+3. The resulting heatmap is bilinearly resized to `224 × 224`, color-mapped (`jet`), and alpha-blended onto the original retinal image.
+
+---
+
+## 7. Database Design
+
+`src/database/schema.py` and `src/database/db_manager.py` manage a local SQLite database at `data/database/retinainsight.db` (designed with standard relational types for straightforward migration to PostgreSQL via SQLAlchemy/psycopg if deployed remotely).
+
+- **`predictions` table:** Stores `prediction_uid` (UUID), `timestamp`, `image_name`, `image_path`, `model_name`, `predicted_grade`, `predicted_severity`, `confidence`, per-class probabilities (`prob_grade_0` through `prob_grade_4`), `overlay_path`, and `execution_time_ms`. No personally identifiable patient data is collected.
+- **`model_evaluations` table:** Stores validation and test benchmark metrics (`architecture`, `split`, `accuracy`, `quadratic_weighted_kappa`, `macro_f1`, `weighted_f1`, `macro_precision`, `macro_recall`, `roc_auc`, `num_samples`, `evaluated_at`).
+- Indexed on `timestamp`, `predicted_grade`, `model_name`, and `(architecture, split)` for fast dashboard queries.
+
+---
+
+## 8. Streamlit Application
+
+`app/app.py` provides five interactive tabs:
+1. **Screening & Grad-CAM:** Checks whether trained weights exist for the selected architecture (preventing silent predictions from untrained weights), supports image upload or validated test sample selection, renders side-by-side fundus + Grad-CAM overlay with live $\alpha$-slider adjustment (without duplicate DB writes), displays severity recommendations, and plots class probabilities.
+2. **Screening History:** Displays logged predictions from SQLite with CSV export.
+3. **Analytics Dashboard:** Aggregates total screenings, mean confidence, high-risk case share (Grades 3–4), severity distribution, and model utilization.
+4. **Model Comparison:** Displays readiness status across all three architectures, validation benchmark tables, multi-metric Altair charts, per-class precision/recall/F1 breakdowns, learning curves, confusion matrices, and untouched test-split results when available.
+5. **Ethics & Limitations:** Documents research boundaries and dataset constraints.
+
+---
+
+## 9. Installation & Execution (Windows PowerShell)
+
+### Environment Setup
 
 ```powershell
-# Clone the repository
 git clone https://github.com/AaruhiShrivastva/Retina-Insight-Explainable-DR-Screening.git
 cd "Retina-Insight-Explainable-DR-Screening"
 
-# Create and activate virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-
-# Install dependencies
 python -m pip install -r requirements.txt
 ```
 
-### 2. Run Automated Verification Tests
+> **Hardware Note:** Native Windows TensorFlow (`>= 2.11`) executes on CPU (`Available GPUs: []`); GPU acceleration on Windows requires WSL2. Training parameters (`BATCH_SIZE=32`, `224×224` resolution, two-stage checkpointing) are tuned for practical CPU execution.
+
+### Dataset Validation & Manifests (Optional — already generated)
 
 ```powershell
-python -m unittest tests/test_data_pipeline.py
-python -m unittest tests/test_transfer_models.py
-python -m unittest tests/test_training_and_evaluation.py
-python -m unittest tests/test_gradcam.py
-python -m unittest tests/test_database.py
+python run_analysis.py
 ```
 
-### 3. Train a Transfer Learning Model
+### Automated Unit Tests
 
 ```powershell
-# Fast benchmark run on MobileNetV2
-python -m src.training.train --architecture mobilenetv2 --epochs-stage1 1 --epochs-stage2 1 --subsample 0.05
-
-# Full training run
-python -m src.training.train --architecture mobilenetv2 --epochs-stage1 5 --epochs-stage2 10
+python -m unittest discover tests
 ```
 
-### 4. Evaluate on Validation or Test Splits
+### Training & Evaluation Commands
 
 ```powershell
+# Train each architecture (5 Stage-1 epochs + 10 Stage-2 epochs)
+python -m src.training.train --architecture mobilenetv2
+python -m src.training.train --architecture efficientnetb0
+python -m src.training.train --architecture resnet50
+
+# Quick verification run on a 5% stratified sample
+python -m src.training.train --architecture efficientnetb0 --epochs-stage1 1 --epochs-stage2 1 --subsample 0.05
+
+# Evaluate a specific split
 python -m src.evaluation.evaluate --architecture mobilenetv2 --split validation
+
+# Aggregate all evaluated models, sync SQLite benchmarks, and generate comparison report
+python -m src.evaluation.compare_models
+
+# Evaluate the top validation model on the untouched test split
+python -m src.evaluation.compare_models --evaluate-best-on-test
+
+# Generate a standalone Grad-CAM overlay
+python -m src.explainability.gradcam --image-path "<path-to-image.png>" --architecture mobilenetv2
 ```
 
-### 5. Launch the Streamlit Screening Application
+### Launch the Web Application
 
 ```powershell
 streamlit run app/app.py
 ```
 
-The web dashboard opens at `http://localhost:8501` featuring:
-- **Screening & Grad-CAM:** Upload fundus images or select validation samples to view predicted severity, confidence, and visual saliency heatmaps.
-- **Screening History:** Real-time query log backed by SQLite.
-- **Analytics Dashboard:** Metrics on total screenings, severity distribution, and model utilization.
-- **Model Comparison:** Performance tables and confusion matrices.
-- **Ethics & Limitations:** Medical disclaimers and clinical boundary documentation.
-
 ---
 
-## Scientific & Ethical Limitations
+## 10. Scientific & Ethical Limitations
 
-1. **Research Screening Tool:** RetinaInsight is an academic screening-support tool, not an FDA-cleared diagnostic device. It is intended to assist triage, not replace clinical diagnosis.
-2. **Clinical Adjudication:** All machine predictions must be verified by a board-certified ophthalmologist or optometrist before clinical intervention.
-3. **Generalization:** Models are trained on the APTOS 2019 dataset. External validation across diverse imaging systems and patient populations is necessary prior to clinical deployment.
-4. **Saliency Interpretation:** Grad-CAM heatmaps represent computational activation correlations and do not constitute direct biological or pathological proof.
-
----
-
-## Team
-
-- **Aaruhi** — 12311428 — Roll No. 49
-- **Atul Mor** — 12323724 — Roll No. 31
-- **Priya Yadav** — 12321119 — Roll No. 28
+1. **Research Prototype Only:** RetinaInsight is an academic screening-support project, not a clinically validated or FDA-cleared medical diagnostic device.
+2. **Dataset Generalization:** Models are trained solely on APTOS 2019 images. Differences in fundus cameras, dilation protocols, lighting, and patient demographics limit real-world generalization without external multi-center validation.
+3. **Patient-Level Split Limitation:** APTOS 2019 metadata lacks reliable patient identifiers, so patient-level independence across splits cannot be verified (only exact SHA-256 image deduplication is guaranteed).
+4. **Grad-CAM Interpretability:** Saliency overlays highlight mathematically influential pixel regions for a CNN decision and do not establish biological causality or clinical certainty.
+5. **Clinical Oversight:** Qualified healthcare professionals must make all diagnostic and treatment decisions.
