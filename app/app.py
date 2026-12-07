@@ -4,6 +4,7 @@ Interactive Streamlit research screening-support application.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -28,8 +29,8 @@ import tensorflow as tf
 
 from configs.training_config import config
 from src.database.db_manager import DatabaseManager
-from src.explainability.gradcam import explain_prediction
-from src.models.transfer_models import build_model
+from src.evaluation.compare_models import collect_model_benchmarks
+from src.explainability.gradcam import explain_prediction, overlay_heatmap_on_image
 
 # Page configuration
 st.set_page_config(
@@ -56,6 +57,12 @@ CLINICAL_RECOMMENDATIONS = {
     4: "Immediate referral to a vitreoretinal specialist. Neovascularization poses imminent risk of vision loss.",
 }
 
+ARCH_LABELS = {
+    "mobilenetv2": "MobileNetV2 (Fast, Lightweight)",
+    "efficientnetb0": "EfficientNetB0 (Compound Scaling)",
+    "resnet50": "ResNet50 (Deep Residual Network)",
+}
+
 
 @st.cache_resource
 def get_db_manager() -> DatabaseManager:
@@ -63,21 +70,28 @@ def get_db_manager() -> DatabaseManager:
     return DatabaseManager()
 
 
-@st.cache_resource
-def load_screening_model(architecture: str) -> tf.keras.Model:
-    """Load trained model weights from disk, or instantiate transfer model if final weights not found."""
-    final_path = config.SAVED_MODELS_DIR / f"{architecture}_final.keras"
+def get_model_status(architecture: str) -> tuple[bool, str, Path | None]:
+    """Check whether trained weights or checkpoints exist for a given architecture."""
+    arch = architecture.strip().lower()
+    final_path = config.SAVED_MODELS_DIR / f"{arch}_final.keras"
     if final_path.is_file():
-        return tf.keras.models.load_model(final_path)
-    # Fallback to checkpoint if available
-    stage2_ckpt = config.CHECKPOINTS_DIR / f"{architecture}_stage2_best.keras"
+        return True, "Trained (final weights)", final_path
+
+    stage2_ckpt = config.CHECKPOINTS_DIR / f"{arch}_stage2_best.keras"
     if stage2_ckpt.is_file():
-        return tf.keras.models.load_model(stage2_ckpt)
-    stage1_ckpt = config.CHECKPOINTS_DIR / f"{architecture}_stage1_best.keras"
+        return True, "Trained (stage 2 checkpoint)", stage2_ckpt
+
+    stage1_ckpt = config.CHECKPOINTS_DIR / f"{arch}_stage1_best.keras"
     if stage1_ckpt.is_file():
-        return tf.keras.models.load_model(stage1_ckpt)
-    # Otherwise instantiate fresh pretrained model
-    return build_model(architecture=architecture, trainable_backbone=False)
+        return True, "Trained (stage 1 checkpoint)", stage1_ckpt
+
+    return False, "Not trained yet", None
+
+
+@st.cache_resource
+def load_screening_model(model_path_str: str) -> tf.keras.Model:
+    """Load trained Keras model from verified path."""
+    return tf.keras.models.load_model(model_path_str)
 
 
 def render_header() -> None:
@@ -96,16 +110,28 @@ def render_header() -> None:
 
 def render_sidebar() -> tuple[str, float]:
     st.sidebar.header("⚙️ Configuration")
+
+    # Default selection to the first trained architecture if available
+    supported = list(config.SUPPORTED_ARCHITECTURES)
+    default_idx = 0
+    for idx, arch in enumerate(supported):
+        is_ready, _, _ = get_model_status(arch)
+        if is_ready:
+            default_idx = idx
+            break
+
     architecture = st.sidebar.selectbox(
         "Model Architecture",
-        options=list(config.SUPPORTED_ARCHITECTURES),
-        index=2,  # Default to MobileNetV2
-        format_func=lambda x: {
-            "mobilenetv2": "MobileNetV2 (Fast, Lightweight)",
-            "efficientnetb0": "EfficientNetB0 (Compound Scaling)",
-            "resnet50": "ResNet50 (Deep Residual Network)",
-        }.get(x, x),
+        options=supported,
+        index=default_idx,
+        format_func=lambda x: ARCH_LABELS.get(x, x),
     )
+
+    is_ready, status_label, _ = get_model_status(architecture)
+    if is_ready:
+        st.sidebar.success(f"Status: {status_label}")
+    else:
+        st.sidebar.warning(f"Status: {status_label}")
 
     cam_alpha = st.sidebar.slider(
         "Grad-CAM Heatmap Intensity",
@@ -115,6 +141,13 @@ def render_sidebar() -> tuple[str, float]:
         step=0.05,
         help="Adjust the transparency of the saliency overlay on the fundus photograph.",
     )
+
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 📦 Model Availability")
+    for arch in supported:
+        ready, label, _ = get_model_status(arch)
+        icon = "✅" if ready else "⏳"
+        st.sidebar.markdown(f"- {icon} **{arch}**: {label}")
 
     st.sidebar.markdown("---")
     st.sidebar.markdown(
@@ -130,7 +163,18 @@ def render_sidebar() -> tuple[str, float]:
 def run_screening_tab(architecture: str, cam_alpha: float) -> None:
     st.subheader("🔬 Fundus Image Screening & Explainable AI")
 
-    col_input, col_action = st.columns([2, 1])
+    is_ready, status_label, model_path = get_model_status(architecture)
+    if not is_ready or model_path is None:
+        st.warning(
+            f"**{architecture.upper()}** has not been trained yet (`{status_label}`). "
+            "Untrained weights cannot produce meaningful screening predictions or Grad-CAM explanations."
+        )
+        st.info("Run the training pipeline in your PowerShell terminal to train and evaluate this architecture:")
+        st.code(f"python -m src.training.train --architecture {architecture}", language="powershell")
+        st.markdown("Or select a trained architecture (marked with ✅) in the **Configuration** sidebar.")
+        return
+
+    col_input, _ = st.columns([2, 1])
 
     with col_input:
         input_mode = st.radio(
@@ -140,7 +184,6 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
         )
 
         selected_image_path: Path | None = None
-        uploaded_file = None
 
         if input_mode == "Upload Image File":
             uploaded_file = st.file_uploader(
@@ -155,7 +198,6 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
                     f.write(uploaded_file.getbuffer())
                 selected_image_path = temp_path
         else:
-            # Load samples from test metadata
             test_meta_path = config.TEST_METADATA_PATH
             if test_meta_path.is_file():
                 test_df = pd.read_csv(test_meta_path)
@@ -172,54 +214,73 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
         st.info("👈 Please upload a fundus photograph or choose a sample to begin screening.")
         return
 
-    # Load model and run inference
-    with st.spinner(f"Running {architecture.upper()} inference and computing Grad-CAM saliency..."):
-        model = load_screening_model(architecture)
-        start_time = time.perf_counter()
-        explanation = explain_prediction(
-            model=model,
-            image_path=selected_image_path,
-            architecture=architecture,
-            alpha=cam_alpha,
+    # Deduplicate inference & SQLite logging across slider-triggered reruns
+    file_stat = selected_image_path.stat()
+    cache_key = f"{architecture}|{selected_image_path}|{file_stat.st_size}|{file_stat.st_mtime_ns}"
+
+    force_rerun = st.button("🔄 Re-run Screening & Log New Entry")
+
+    if force_rerun or st.session_state.get("last_screening_key") != cache_key:
+        with st.spinner(f"Running {architecture.upper()} inference and computing Grad-CAM saliency..."):
+            model = load_screening_model(str(model_path))
+            start_time = time.perf_counter()
+            explanation = explain_prediction(
+                model=model,
+                image_path=selected_image_path,
+                architecture=architecture,
+                alpha=cam_alpha,
+            )
+            duration_ms = round((time.perf_counter() - start_time) * 1000.0, 1)
+
+        overlay_filename = f"pred_{selected_image_path.stem}_{architecture}_{int(time.time())}.png"
+        overlay_path = config.PREDICTIONS_DIR / overlay_filename
+        Image.fromarray(explanation["overlay_image"]).save(overlay_path)
+
+        db = get_db_manager()
+        db.log_prediction(
+            image_name=selected_image_path.name,
+            image_path=str(selected_image_path),
+            model_name=architecture,
+            predicted_grade=explanation["predicted_grade"],
+            predicted_severity=explanation["predicted_name"],
+            confidence=explanation["confidence"],
+            probabilities=explanation["probabilities"],
+            overlay_path=str(overlay_path),
+            execution_time_ms=duration_ms,
         )
-        duration_ms = round((time.perf_counter() - start_time) * 1000.0, 1)
 
-    # Save overlay image
-    overlay_filename = f"pred_{Path(selected_image_path).stem}_{int(time.time())}.png"
-    overlay_path = config.PREDICTIONS_DIR / overlay_filename
-    Image.fromarray(explanation["overlay_image"]).save(overlay_path)
+        st.session_state["last_screening_key"] = cache_key
+        st.session_state["last_screening_result"] = {
+            "explanation": explanation,
+            "duration_ms": duration_ms,
+        }
 
-    # Log to SQLite
-    db = get_db_manager()
-    db.log_prediction(
-        image_name=Path(selected_image_path).name,
-        image_path=str(selected_image_path),
-        model_name=architecture,
-        predicted_grade=explanation["predicted_grade"],
-        predicted_severity=explanation["predicted_name"],
-        confidence=explanation["confidence"],
-        probabilities=explanation["probabilities"],
-        overlay_path=str(overlay_path),
-        execution_time_ms=duration_ms,
+    cached = st.session_state["last_screening_result"]
+    explanation = cached["explanation"]
+    duration_ms = cached["duration_ms"]
+
+    # Re-blend overlay interactively if slider changes without re-running model or duplicating DB log
+    dynamic_overlay = overlay_heatmap_on_image(
+        original_image=explanation["original_resized"],
+        heatmap=explanation["heatmap"],
+        alpha=cam_alpha,
     )
 
-    # Display Results
     st.markdown("---")
     res_col1, res_col2 = st.columns([1, 1])
 
     with res_col1:
         st.markdown("#### 📷 Fundus Photograph Input")
-        st.image(explanation["original_resized"], caption="Original Image (224×224 RGB)", use_container_width=True)
+        st.image(explanation["original_resized"], caption="Original Image (224×224 RGB)", width="stretch")
 
     with res_col2:
         st.markdown("#### 🔍 Grad-CAM Visual Explanation")
         st.image(
-            explanation["overlay_image"],
-            caption=f"Grad-CAM Heatmap ({architecture.upper()} Saliency)",
-            use_container_width=True,
+            dynamic_overlay,
+            caption=f"Grad-CAM Heatmap ({architecture.upper()} Saliency, α={cam_alpha:.2f})",
+            width="stretch",
         )
 
-    # Diagnostic Summary Box
     grade = explanation["predicted_grade"]
     severity_name = explanation["predicted_name"]
     color = SEVERITY_COLORS.get(grade, "#333333")
@@ -229,7 +290,7 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
         <div style="background-color: {color}20; border-left: 6px solid {color}; padding: 1.2rem; border-radius: 6px; margin: 1.5rem 0;">
             <h3 style="margin: 0; color: {color};">Screening Result: Grade {grade} — {severity_name}</h3>
             <p style="margin: 0.5rem 0 0 0; font-size: 1.1rem;">
-                <b>Confidence:</b> {explanation['confidence'] * 100:.2f}% | <b>Inference Latency:</b> {duration_ms} ms
+                <b>Confidence:</b> {explanation['confidence'] * 100:.2f}% | <b>Inference Latency:</b> {duration_ms} ms | <b>Model:</b> {architecture.upper()} ({status_label})
             </p>
             <p style="margin: 0.5rem 0 0 0; font-style: italic;">
                 <b>Clinical Protocol Suggestion:</b> {CLINICAL_RECOMMENDATIONS.get(grade, '')}
@@ -239,7 +300,6 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
         unsafe_allow_html=True,
     )
 
-    # Class probability bar chart
     st.markdown("#### 📊 Predicted Class Probability Distribution")
     probs_df = pd.DataFrame({
         "Grade": [f"Grade {i}: {config.CLASS_NAMES[i]}" for i in range(5)],
@@ -257,7 +317,7 @@ def run_screening_tab(architecture: str, cam_alpha: float) -> None:
         )
         .properties(height=260)
     )
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 
 def run_history_tab() -> None:
@@ -271,7 +331,7 @@ def run_history_tab() -> None:
 
     st.dataframe(
         df[["prediction_uid", "timestamp", "image_name", "model_name", "predicted_grade", "predicted_severity", "confidence", "execution_time_ms"]],
-        use_container_width=True,
+        width="stretch",
     )
 
     csv_data = df.to_csv(index=False).encode("utf-8")
@@ -319,7 +379,7 @@ def run_analytics_tab() -> None:
             )
             .properties(height=260)
         )
-        st.altair_chart(chart_grades, use_container_width=True)
+        st.altair_chart(chart_grades, width="stretch")
 
     with col_chart2:
         st.markdown("##### Model Architecture Utilization")
@@ -336,7 +396,7 @@ def run_analytics_tab() -> None:
             )
             .properties(height=260)
         )
-        st.altair_chart(chart_models, use_container_width=True)
+        st.altair_chart(chart_models, width="stretch")
 
 
 def run_benchmark_tab() -> None:
@@ -344,49 +404,113 @@ def run_benchmark_tab() -> None:
 
     st.markdown(
         """
-        The three deep convolutional neural network architectures are systematically evaluated on the
-        stratified validation split ($N = 540$) using clinical and classification metrics:
+        All three transfer learning architectures (**EfficientNetB0**, **ResNet50**, and **MobileNetV2**) are evaluated
+        on the stratified validation split ($N = 540$) using clinical and classification metrics.
         """
     )
 
-    # Load any saved metrics from reports
-    reports_dir = config.REPORTS_DIR
-    records = []
+    # Show status across all 3 supported architectures
+    status_rows = []
+    missing_archs = []
     for arch in config.SUPPORTED_ARCHITECTURES:
-        metrics_file = reports_dir / f"{arch}_validation_metrics.json"
-        if metrics_file.is_file():
-            import json
-            with open(metrics_file, "r", encoding="utf-8") as f:
-                records.append(json.load(f))
+        is_ready, weight_status, _ = get_model_status(arch)
+        val_file = config.REPORTS_DIR / f"{arch}_validation_metrics.json"
+        test_file = config.REPORTS_DIR / f"{arch}_test_metrics.json"
+        if not val_file.is_file():
+            missing_archs.append(arch)
+        status_rows.append({
+            "Architecture": arch,
+            "Weights Status": weight_status if is_ready else "Not trained yet",
+            "Validation Evaluation": "Evaluated" if val_file.is_file() else "Pending",
+            "Test Evaluation": "Evaluated" if test_file.is_file() else "Pending",
+        })
 
-    if records:
-        comp_df = pd.DataFrame(records)[
-            ["architecture", "accuracy", "quadratic_weighted_kappa", "macro_f1", "weighted_f1", "inference_latency_ms_per_sample"]
-        ]
-        st.dataframe(comp_df, use_container_width=True)
+    st.markdown("##### Architecture Readiness")
+    st.dataframe(pd.DataFrame(status_rows), width="stretch", hide_index=True)
 
+    if missing_archs:
+        st.info(
+            "Some architectures have not been trained and evaluated yet: "
+            + ", ".join(f"`{a}`" for a in missing_archs)
+            + ". Run the commands below to populate their benchmarks:"
+        )
+        cmds = "\n".join(f"python -m src.training.train --architecture {a}" for a in missing_archs)
+        st.code(cmds + "\npython -m src.evaluation.compare_models", language="powershell")
+
+    comp_df = collect_model_benchmarks(reports_dir=config.REPORTS_DIR, split="validation")
+
+    if not comp_df.empty:
+        st.markdown("##### Validation Performance Metrics")
+        st.dataframe(comp_df, width="stretch", hide_index=True)
+
+        # Multi-metric comparison charts
+        melted = comp_df.melt(
+            id_vars=["architecture"],
+            value_vars=["quadratic_weighted_kappa", "macro_f1", "accuracy", "roc_auc_macro"],
+            var_name="Metric",
+            value_name="Score",
+        )
         chart_comp = (
-            alt.Chart(comp_df)
+            alt.Chart(melted)
             .mark_bar()
             .encode(
-                x=alt.X("architecture:N", title="Backbone Architecture"),
-                y=alt.Y("quadratic_weighted_kappa:Q", title="Quadratic Weighted Kappa (QWK)"),
-                color=alt.Color("architecture:N", legend=None),
+                x=alt.X("Metric:N", title="Evaluation Metric"),
+                y=alt.Y("Score:Q", title="Score", scale=alt.Scale(domain=[0, 1])),
+                color=alt.Color("architecture:N", title="Architecture"),
+                xOffset="architecture:N",
+                tooltip=["architecture", "Metric", alt.Tooltip("Score:Q", format=".4f")],
             )
-            .properties(height=280)
+            .properties(height=320)
         )
-        st.altair_chart(chart_comp, use_container_width=True)
+        st.altair_chart(chart_comp, width="stretch")
+
+        # Per-class metric inspection
+        evaluated_archs = comp_df["architecture"].tolist()
+        selected_detail_arch = st.selectbox(
+            "Inspect Per-Class Validation Breakdown:",
+            options=evaluated_archs,
+        )
+        detail_file = config.REPORTS_DIR / f"{selected_detail_arch}_validation_metrics.json"
+        if detail_file.is_file():
+            with open(detail_file, "r", encoding="utf-8") as f:
+                detail_data = json.load(f)
+            per_class_rows = [
+                {"Diagnosis": name, **vals}
+                for name, vals in detail_data.get("per_class", {}).items()
+            ]
+            if per_class_rows:
+                st.dataframe(pd.DataFrame(per_class_rows), width="stretch", hide_index=True)
     else:
         st.info("No saved model evaluation benchmarks found yet under `outputs/reports/`.")
 
-    # Show saved confusion matrices if present
+    # Show saved training curves & confusion matrices for validation
     figures_dir = config.FIGURES_DIR
-    cm_images = list(figures_dir.glob("*_confusion_matrix.png"))
+    cm_images = sorted(figures_dir.glob("*_validation_confusion_matrix.png"))
+    curve_images = sorted(figures_dir.glob("*_training_curves.png"))
+
+    if curve_images:
+        st.markdown("##### Training & Validation Learning Curves")
+        cols = st.columns(len(curve_images))
+        for col, img_path in zip(cols, curve_images):
+            col.image(str(img_path), caption=img_path.name, width="stretch")
+
     if cm_images:
-        st.markdown("##### Generated Confusion Matrices")
+        st.markdown("##### Validation Confusion Matrices")
         cols = st.columns(len(cm_images))
         for col, img_path in zip(cols, cm_images):
-            col.image(str(img_path), caption=img_path.name, use_container_width=True)
+            col.image(str(img_path), caption=img_path.name, width="stretch")
+
+    # Separate section for untouched test split results
+    test_df = collect_model_benchmarks(reports_dir=config.REPORTS_DIR, split="test")
+    if not test_df.empty:
+        st.markdown("---")
+        st.markdown("##### Final Untouched Test Split Evaluation")
+        st.dataframe(test_df, width="stretch", hide_index=True)
+        test_cms = sorted(figures_dir.glob("*_test_confusion_matrix.png"))
+        if test_cms:
+            cols = st.columns(len(test_cms))
+            for col, img_path in zip(cols, test_cms):
+                col.image(str(img_path), caption=img_path.name, width="stretch")
 
 
 def run_ethics_tab() -> None:
