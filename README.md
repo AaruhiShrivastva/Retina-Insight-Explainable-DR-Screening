@@ -41,12 +41,12 @@ Diabetic Retinol Screening/
 │   ├── __init__.py
 │   └── training_config.py              # Centralized paths, hyperparameters, seeds, and constants
 ├── data/
-│   ├── raw/                            # APTOS 2019 CSVs and PNG images (git-ignored)
-│   ├── processed/                      # Processed artifacts directory
+│   ├── raw/                            # APTOS source CSVs and images (not included in Git)
+│   ├── processed/                      # Optional derived data
 │   ├── metadata/                       # Audit CSVs and train/validation/test manifests (git-ignored)
 │   └── database/                       # Local SQLite database (retinainsight.db, git-ignored)
 ├── models/
-│   ├── checkpoints/                    # Best stage-1 and stage-2 .keras checkpoints (git-ignored)
+│   ├── checkpoints/                    # Best stage checkpoints; created when training starts
 │   └── saved/                          # Final trained .keras models (git-ignored)
 ├── outputs/
 │   ├── figures/                        # Training curves, confusion matrices, comparison plots
@@ -80,12 +80,40 @@ Diabetic Retinol Screening/
 └── README.md
 ```
 
+### What is and is not stored in Git
+
+The GitHub repository contains the application source, tests, reports, and tracked evaluation figures. To avoid committing large or local data, `.gitignore` excludes retinal images and source dataset CSVs, generated metadata, the SQLite database, `.keras` weights and checkpoints, the Keras cache, and saved prediction overlays. A fresh clone therefore needs the dataset and trained model files added locally before all app features are available. The project configuration creates required output, database, saved-model, and checkpoint directories when the Python project is imported.
+
 ---
 
 ## 3. Dataset Audit & Preprocessing Pipeline
 
+### Dataset files required locally
+
+The dataset is not downloaded by the setup commands and is not included in this repository. Obtain the APTOS 2019 data from its authorized source and place the labeled CSVs and images under `data/raw/`. The audit supports either:
+
+```text
+data/raw/
+├── train_1.csv
+├── valid.csv
+├── test.csv
+├── train_images/    # image files may be in nested subdirectories
+├── val_images/
+└── test_images/
+```
+
+or the official single-partition layout:
+
+```text
+data/raw/
+├── train.csv
+└── train_images/
+```
+
+Each CSV must contain `id_code` and `diagnosis` columns. The audit searches the image directories recursively, validates the images, and writes manifests that the training and evaluation commands use. Run `python run_analysis.py` after placing the data; this regenerates files under `data/metadata/` and dataset plots and reports under `reports/`. Training initializes each backbone with ImageNet weights; the first training run may download those weights unless they are already cached.
+
 ### 3.1 APTOS 2019 Validation & Duplicate Segregation
-The source dataset in `data/raw/` contains **3,662 labeled records** across three partitions (`train_1.csv`, `valid.csv`, `test.csv`) and **3,662 PNG RGB images**. Running `run_analysis.py` performs full verification:
+For the dataset snapshot represented by the checked-in reports, the source contains **3,662 labeled records** across three partitions (`train_1.csv`, `valid.csv`, `test.csv`) and **3,662 PNG RGB images**. Running `run_analysis.py` performs full verification:
 
 - **Image Integrity:** All 3,662 files matched their IDs, passed `PIL.Image.verify()`, and decoded cleanly as RGB PNGs (widths 474–4,288 px; heights 358–2,848 px; aspect ratios 1.000–1.506).
 - **Cryptographic Deduplication (SHA-256):** Hashing detected **123 exact-duplicate groups**. Of those, **30 groups (62 records)** shared identical image bytes but carried contradictory diagnosis labels (with 11 groups crossing source partitions).
@@ -147,17 +175,29 @@ Configured in `configs/training_config.py` and executed by `src/training/train.p
 
 ## 5. Evaluation & Current Experimental Results
 
-All models are selected exclusively on the validation split ($N = 540$); the test split ($N = 539$) remains held out for final evaluation of the selected model.
+All three architectures have validation results for $N = 540$ samples. Model ranking uses validation Quadratic Weighted Kappa (QWK), then macro F1 and accuracy as tie-breakers. The repository also contains test metrics for each architecture on $N = 539$ samples. Use validation results for model selection and treat test scores as final descriptive evaluation, not as a tuning target.
 
-Measured validation results stored in `outputs/reports/`:
+### Validation results
 
-| Architecture | Validation Status | Epochs | Accuracy | QWK | Macro F1 | Weighted F1 | Macro ROC-AUC | Train Time (s) | Latency (ms/img) |
-|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `mobilenetv2` | Evaluated | 15 | 0.8019 | 0.8557 | 0.6319 | 0.8022 | 0.9314 | 598.86 | 17.18 |
-| `efficientnetb0` | Pending training | — | — | — | — | — | — | — | — |
-| `resnet50` | Pending training | — | — | — | — | — | — | — | — |
+| Architecture | Epochs | Accuracy | QWK | Macro F1 | Weighted F1 | Macro ROC-AUC | Train Time (s) | Latency (ms/img) |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `resnet50` | 12 | 0.8093 | **0.8747** | 0.6283 | 0.8027 | 0.9368 | 1966.09 | 40.77 |
+| `mobilenetv2` | 15 | **0.8185** | 0.8591 | 0.6437 | 0.8072 | 0.9377 | 629.53 | **16.21** |
+| `efficientnetb0` | 14 | 0.8148 | 0.8518 | **0.6704** | **0.8182** | **0.9421** | 915.15 | 27.80 |
 
-Run `python -m src.training.train --architecture <arch>` for `efficientnetb0` and `resnet50`, followed by `python -m src.evaluation.compare_models`, to populate all three rows and update `outputs/reports/model_comparison.csv`, `outputs/figures/model_comparison.png`, and `reports/model_comparison_report.md`.
+### Test results
+
+| Architecture | Samples | Accuracy | QWK | Macro F1 | Macro ROC-AUC |
+|:---|---:|---:|---:|---:|---:|
+| `resnet50` | 539 | 0.8015 | 0.8588 | **0.6303** | 0.9190 |
+| `mobilenetv2` | 539 | **0.8108** | 0.8516 | 0.6242 | 0.9318 |
+| `efficientnetb0` | 539 | 0.7941 | **0.8636** | 0.6092 | 0.9243 |
+
+ResNet50 is the validation QWK leader. MobileNetV2 has the highest validation accuracy and lowest measured latency; EfficientNetB0 has the highest validation macro F1 and macro ROC-AUC. This illustrates why model comparisons should consider multiple metrics, especially with imbalanced classes. Training time and inference latency depend on the machine and runtime used.
+
+**Metric guide:** Accuracy is the fraction of exact grade matches. QWK gives larger penalties to predictions farther from the true ordinal grade. Macro F1 and macro ROC-AUC give each grade equal weight; weighted F1 weights grades by their sample counts. Latency is the measured prediction time per sample during evaluation and is not an end-to-end service response-time guarantee.
+
+The detailed validation comparison is in `reports/model_comparison_report.md`. Per-model metric JSONs, training histories, and confusion matrices are under `outputs/reports/` and `outputs/figures/`. Test metric files are present for all three architectures. The `--evaluate-best-on-test` comparison option evaluates the validation-ranked model; the individual evaluation CLI can evaluate a specified architecture and split.
 
 ---
 
@@ -213,11 +253,13 @@ python -m pip install -r requirements.txt
 
 > **Hardware Note:** Native Windows TensorFlow (`>= 2.11`) executes on CPU (`Available GPUs: []`); GPU acceleration on Windows requires WSL2. Training parameters (`BATCH_SIZE=32`, `224×224` resolution, two-stage checkpointing) are tuned for practical CPU execution.
 
-### Dataset Validation & Manifests (Optional — already generated)
+### Dataset Validation & Manifests
 
 ```powershell
 python run_analysis.py
 ```
+
+For a fresh clone, first obtain the dataset and place it in the layout described in Section 3. This command is required before training or evaluation when the generated metadata manifests are not present.
 
 ### Automated Unit Tests
 
@@ -236,13 +278,14 @@ python -m src.training.train --architecture resnet50
 # Quick verification run on a 5% stratified sample
 python -m src.training.train --architecture efficientnetb0 --epochs-stage1 1 --epochs-stage2 1 --subsample 0.05
 
-# Evaluate a specific split
+# Evaluate a specific architecture and split
 python -m src.evaluation.evaluate --architecture mobilenetv2 --split validation
+python -m src.evaluation.evaluate --architecture mobilenetv2 --split test
 
 # Aggregate all evaluated models, sync SQLite benchmarks, and generate comparison report
 python -m src.evaluation.compare_models
 
-# Evaluate the top validation model on the untouched test split
+# Evaluate the validation-ranked model on the test split after model selection
 python -m src.evaluation.compare_models --evaluate-best-on-test
 
 # Generate a standalone Grad-CAM overlay
@@ -254,6 +297,19 @@ python -m src.explainability.gradcam --image-path "<path-to-image.png>" --archit
 ```powershell
 streamlit run app/app.py
 ```
+
+The application loads final weights from `models/saved/<architecture>_final.keras`. These files are git-ignored; train the models locally or place compatible saved weights there. If a final model is unavailable, the application may use a matching stage checkpoint when one exists; otherwise that architecture is marked as not trained and cannot produce a meaningful prediction.
+
+### Generated artifacts
+
+- `models/saved/<architecture>_final.keras`: final model files used by the app and evaluation commands (local, git-ignored).
+- `models/checkpoints/<architecture>_stage1_best.keras` and `*_stage2_best.keras`: best weights saved during training (created automatically; git-ignored).
+- `outputs/reports/<architecture>_history.json`: epoch histories, class-weight information, and training duration.
+- `outputs/reports/<architecture>_<split>_metrics.json`: scalar metrics, per-class metrics, and confusion matrix.
+- `outputs/figures/<architecture>_training_curves.png` and `*_confusion_matrix.png`: training and evaluation plots.
+- `outputs/reports/model_comparison.csv` / `.json`, `outputs/figures/model_comparison.png`, and `reports/model_comparison_report.md`: aggregated architecture comparison.
+- `outputs/predictions/`: Grad-CAM overlays written by screening sessions (local, git-ignored).
+- `data/database/retinainsight.db`: local screening history and benchmark database (git-ignored).
 
 ---
 
