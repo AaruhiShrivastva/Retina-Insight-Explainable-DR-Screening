@@ -1,0 +1,89 @@
+{
+  "num_samples": 539,
+  "accuracy": 0.7941,
+  "quadratic_weighted_kappa": 0.8636,
+  "macro_f1": 0.6092,
+  "weighted_f1": 0.7957,
+  "macro_precision": 0.6038,
+  "weighted_precision": 0.7993,
+  "macro_recall": 0.6182,
+  "weighted_recall": 0.7941,
+  "roc_auc_macro": 0.9243,
+  "inference_latency_ms_per_sample": 27.53,
+  "per_class": {
+    "No DR": {
+      "grade": 0,
+      "precision": 0.9887218045112782,
+      "recall": 0.9740740740740741,
+      "f1_score": 0.9813432835820896,
+      "support": 270
+    },
+    "Mild": {
+      "grade": 1,
+      "precision": 0.5588235294117647,
+      "recall": 0.7037037037037037,
+      "f1_score": 0.6229508196721312,
+      "support": 54
+    },
+    "Moderate": {
+      "grade": 2,
+      "precision": 0.7445255474452555,
+      "recall": 0.7034482758620689,
+      "f1_score": 0.723404255319149,
+      "support": 145
+    },
+    "Severe": {
+      "grade": 3,
+      "precision": 0.34615384615384615,
+      "recall": 0.34615384615384615,
+      "f1_score": 0.34615384615384615,
+      "support": 26
+    },
+    "Proliferative DR": {
+      "grade": 4,
+      "precision": 0.38095238095238093,
+      "recall": 0.36363636363636365,
+      "f1_score": 0.37209302325581395,
+      "support": 44
+    }
+  },
+  "confusion_matrix": [
+    [
+      263,
+      6,
+      1,
+      0,
+      0
+    ],
+    [
+      3,
+      38,
+      12,
+      0,
+      1
+    ],
+    [
+      0,
+      20,
+      102,
+      11,
+      12
+    ],
+    [
+      0,
+      0,
+      4,
+      9,
+      13
+    ],
+    [
+      0,
+      4,
+      18,
+      6,
+      16
+    ]
+  ],
+  "architecture": "efficientnetb0",
+  "split": "test"
+}

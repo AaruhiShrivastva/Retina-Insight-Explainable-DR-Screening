@@ -1,17 +1,47 @@
 [
   {
+    "architecture": "resnet50",
+    "split": "validation",
+    "num_samples": 540,
+    "accuracy": 0.8093,
+    "quadratic_weighted_kappa": 0.8747,
+    "macro_f1": 0.6283,
+    "weighted_f1": 0.8027,
+    "macro_precision": 0.6458,
+    "macro_recall": 0.617,
+    "roc_auc_macro": 0.9368,
+    "epochs_completed": 12,
+    "training_time_seconds": 1966.09,
+    "inference_latency_ms_per_sample": 40.77
+  },
+  {
     "architecture": "mobilenetv2",
     "split": "validation",
     "num_samples": 540,
-    "accuracy": 0.8019,
-    "quadratic_weighted_kappa": 0.8557,
-    "macro_f1": 0.6319,
-    "weighted_f1": 0.8022,
-    "macro_precision": 0.6342,
-    "macro_recall": 0.6345,
-    "roc_auc_macro": 0.9314,
+    "accuracy": 0.8185,
+    "quadratic_weighted_kappa": 0.8591,
+    "macro_f1": 0.6437,
+    "weighted_f1": 0.8072,
+    "macro_precision": 0.6888,
+    "macro_recall": 0.6303,
+    "roc_auc_macro": 0.9377,
     "epochs_completed": 15,
-    "training_time_seconds": 598.86,
-    "inference_latency_ms_per_sample": 17.18
+    "training_time_seconds": 629.53,
+    "inference_latency_ms_per_sample": 16.21
+  },
+  {
+    "architecture": "efficientnetb0",
+    "split": "validation",
+    "num_samples": 540,
+    "accuracy": 0.8148,
+    "quadratic_weighted_kappa": 0.8518,
+    "macro_f1": 0.6704,
+    "weighted_f1": 0.8182,
+    "macro_precision": 0.6727,
+    "macro_recall": 0.6879,
+    "roc_auc_macro": 0.9421,
+    "epochs_completed": 14,
+    "training_time_seconds": 915.15,
+    "inference_latency_ms_per_sample": 27.8
   }
 ]

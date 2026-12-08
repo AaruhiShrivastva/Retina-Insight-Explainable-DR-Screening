@@ -1,87 +1,87 @@
 {
   "num_samples": 540,
-  "accuracy": 0.8019,
-  "quadratic_weighted_kappa": 0.8557,
-  "macro_f1": 0.6319,
-  "weighted_f1": 0.8022,
-  "macro_precision": 0.6342,
-  "weighted_precision": 0.8042,
-  "macro_recall": 0.6345,
-  "weighted_recall": 0.8019,
-  "roc_auc_macro": 0.9314,
-  "inference_latency_ms_per_sample": 17.18,
+  "accuracy": 0.8185,
+  "quadratic_weighted_kappa": 0.8591,
+  "macro_f1": 0.6437,
+  "weighted_f1": 0.8072,
+  "macro_precision": 0.6888,
+  "weighted_precision": 0.81,
+  "macro_recall": 0.6303,
+  "weighted_recall": 0.8185,
+  "roc_auc_macro": 0.9377,
+  "inference_latency_ms_per_sample": 16.21,
   "per_class": {
     "No DR": {
       "grade": 0,
-      "precision": 0.9739776951672863,
-      "recall": 0.966789667896679,
-      "f1_score": 0.9703703703703703,
+      "precision": 0.9535714285714286,
+      "recall": 0.985239852398524,
+      "f1_score": 0.969147005444646,
       "support": 271
     },
     "Mild": {
       "grade": 1,
-      "precision": 0.5714285714285714,
-      "recall": 0.6428571428571429,
-      "f1_score": 0.6050420168067226,
+      "precision": 0.6666666666666666,
+      "recall": 0.5357142857142857,
+      "f1_score": 0.594059405940594,
       "support": 56
     },
     "Moderate": {
       "grade": 2,
-      "precision": 0.75,
-      "recall": 0.7291666666666666,
-      "f1_score": 0.7394366197183099,
+      "precision": 0.7125748502994012,
+      "recall": 0.8263888888888888,
+      "f1_score": 0.7652733118971061,
       "support": 144
     },
     "Severe": {
       "grade": 3,
-      "precision": 0.42857142857142855,
-      "recall": 0.32142857142857145,
-      "f1_score": 0.3673469387755102,
+      "precision": 0.5,
+      "recall": 0.5357142857142857,
+      "f1_score": 0.5172413793103449,
       "support": 28
     },
     "Proliferative DR": {
       "grade": 4,
-      "precision": 0.44680851063829785,
-      "recall": 0.5121951219512195,
-      "f1_score": 0.4772727272727273,
+      "precision": 0.6111111111111112,
+      "recall": 0.2682926829268293,
+      "f1_score": 0.3728813559322034,
       "support": 41
     }
   },
   "confusion_matrix": [
     [
-      262,
-      8,
-      1,
+      267,
+      4,
+      0,
       0,
       0
     ],
     [
-      3,
-      36,
-      12,
-      3,
+      5,
+      30,
+      19,
+      2,
+      0
+    ],
+    [
+      8,
+      7,
+      119,
+      5,
+      5
+    ],
+    [
+      0,
+      0,
+      11,
+      15,
       2
     ],
     [
-      4,
-      15,
-      105,
-      5,
-      15
-    ],
-    [
-      0,
-      0,
-      10,
-      9,
-      9
-    ],
-    [
       0,
       4,
-      12,
-      4,
-      21
+      18,
+      8,
+      11
     ]
   ],
   "architecture": "mobilenetv2",
